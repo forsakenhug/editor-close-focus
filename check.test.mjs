@@ -70,3 +70,33 @@ test('catches a broken continuation order', async t => {
 test('does not pass if the editor never closes', async t => {
   await assert.rejects(await fixture(t, 'stays-open'), /waitFor/);
 });
+
+test('can focus the next row when the original row was deleted', async t => {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(1200);
+  t.after(() => page.close());
+  await page.setContent(`<div id="row"><button id="trigger">Track menu</button><div id="menu" hidden><button id="delete">Delete track</button></div></div><button id="replacement">Next track</button><button id="after">Mute</button><script>
+    const menu=document.querySelector('#menu'), output=document.querySelector('#replacement');
+    document.querySelector('#trigger').onclick=()=>{ menu.hidden=false; menu.querySelector('button').focus(); };
+    menu.querySelector('button').onclick=()=>{ document.querySelector('#row').remove(); output.focus(); };
+  </script>`);
+  await checkEditorClose(page, {
+    trigger:page.locator('#trigger'), editor:page.locator('#menu'), focusAfter:page.locator('#replacement'),
+    next:page.locator('#after'), close:()=>page.keyboard.press('Enter'),
+  });
+});
+
+test('does not silently accept page focus when the focused row is removed', async t => {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(1200);
+  t.after(() => page.close());
+  await page.setContent(`<div id="row"><button id="trigger">Track menu</button><div id="menu" hidden><button id="delete">Delete track</button></div></div><button id="replacement">Next track</button><script>
+    const menu=document.querySelector('#menu');
+    document.querySelector('#trigger').onclick=()=>{ menu.hidden=false; menu.querySelector('button').focus(); };
+    menu.querySelector('button').onclick=()=>document.querySelector('#row').remove();
+  </script>`);
+  await assert.rejects(checkEditorClose(page, {
+    trigger:page.locator('#trigger'), editor:page.locator('#menu'), focusAfter:page.locator('#replacement'),
+    close:()=>page.keyboard.press('Enter'),
+  }), /without moving focus to the expected control/);
+});

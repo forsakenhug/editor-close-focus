@@ -100,3 +100,41 @@ test('does not silently accept page focus when the focused row is removed', asyn
     close:()=>page.keyboard.press('Enter'),
   }), /without moving focus to the expected control/);
 });
+
+async function layeredFixture(t, mode, entry, exit) {
+  const page = await browser.newPage({ viewport: {width:320,height:568}, reducedMotion: 'reduce' });
+  t.after(() => page.close());
+  await page.setContent(
+    '<button id="menu">Menu</button><button id="guest">Guest book</button><button id="next">Info</button>' +
+    '<nav hidden><button id="open">Projects</button></nav><article hidden tabindex="-1"><div id="paper" tabindex="0" style="height:180px;overflow:auto"><div style="height:1400px">Long text</div></div><button id="back">Back to booth</button></article><button id="backdrop" hidden>Backdrop</button>' +
+    '<script>const mode='+JSON.stringify(mode)+';let nav=document.querySelector("nav"),book=document.querySelector("article"),paper=document.querySelector("#paper"),menu=document.querySelector("#menu"),guest=document.querySelector("#guest"),backdrop=document.querySelector("#backdrop");let opener;menu.onclick=()=>{nav.hidden=false;nav.querySelector("button").focus()};function show(from){opener=from;nav.hidden=true;book.hidden=false;backdrop.hidden=false;(mode==="scroll" ? book : paper).focus();}document.querySelector("#open").onclick=()=>show(menu);guest.onclick=()=>show(guest);function close(){book.hidden=true;backdrop.hidden=true;if(mode==="ok"||mode==="scroll")opener.focus();}document.querySelector("#back").onclick=close;backdrop.onclick=close;book.onkeydown=e=>{if(e.key==="Escape")close()};</script>'
+  );
+  const trigger=page.locator(entry==='menu'?'#menu':'#guest');
+  return () => checkEditorClose(page,{
+    trigger,
+    editor:page.locator('article'),
+    open:async()=>{
+      await page.keyboard.press('Enter');
+      if(entry==='menu')await page.keyboard.press('Enter');
+    },
+    beforeClose:async()=>{
+      const paper=page.locator('#paper');
+      assert.ok(await paper.evaluate(el=>el===document.activeElement),'Scroll region did not receive initial focus');
+      await page.keyboard.press('ArrowDown');
+      await page.waitForFunction(()=>document.querySelector('#paper').scrollTop>0,{},{timeout:1200});
+    },
+    close:()=>exit==='escape'?page.keyboard.press('Escape'):page.locator(exit==='back'?'#back':'#backdrop').click(),
+    next:page.locator(entry==='menu'?'#guest':'#next'),
+  });
+}
+for(const entry of ['menu','guest']) {
+  for(const exit of ['escape','back','backdrop']) {
+    test('layered '+entry+' restores focus via '+exit, async t=>{await(await layeredFixture(t,'ok',entry,exit))();});
+  }
+}
+test('layered checker catches focus falling to body',async t=>{
+  await assert.rejects(await layeredFixture(t,'lost','menu','escape'),/without restoring focus/);
+});
+test('layered checker catches wrong scroll focus before dismissal',async t=>{
+  await assert.rejects(await layeredFixture(t,'scroll','menu','escape'),/Scroll region did not receive initial focus/);
+});
